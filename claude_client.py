@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import deque
 import json
 import logging
 import time
@@ -27,6 +28,8 @@ RATE_LIMIT_WAIT_SECONDS = 65
 CONNECTION_ERROR_WAIT_SECONDS = 8
 # Small delay between every successful request to avoid VPN connection bursting.
 INTER_REQUEST_DELAY_SECONDS = 2
+CACHE_READ_TOKEN_RATE_MULTIPLIER = 0.1
+RATE_WINDOW_SECONDS = 60
 
 
 @dataclass(frozen=True)
@@ -136,6 +139,8 @@ class ClaudeClient:
         self.client = Anthropic(api_key=config.anthropic.api_key, max_retries=0)
         self.system_prompt = build_system_prompt(reference_data)
         self._cache_warmed = False
+        self._cached_prompt_tokens = 0
+        self._input_usage_history: deque[tuple[float, float]] = deque()
 
     # ------------------------------------------------------------------
     # Public API
@@ -166,6 +171,7 @@ class ClaudeClient:
             )
 
             try:
+                self._wait_for_input_capacity(self._estimate_input_tokens(message_text))
                 response = self.client.messages.create(
                     model=self.config.anthropic.model,
                     # Attach cache_control so the ~30k-token taxonomy is cached after
@@ -202,13 +208,23 @@ class ClaudeClient:
                     continue
                 raise
 
+            input_tokens = getattr(response.usage, "input_tokens", 0) or 0
             cache_creation = getattr(response.usage, "cache_creation_input_tokens", 0) or 0
             cache_read = getattr(response.usage, "cache_read_input_tokens", 0) or 0
             if cache_creation:
                 self.logger.info("Prompt cache written: %s tokens stored.", cache_creation)
                 self._cache_warmed = True
+                self._cached_prompt_tokens = max(self._cached_prompt_tokens, int(cache_creation))
             elif cache_read:
                 self.logger.info("Prompt cache hit: %s tokens read from cache.", cache_read)
+                self._cache_warmed = True
+                self._cached_prompt_tokens = max(self._cached_prompt_tokens, int(cache_read))
+
+            self._record_input_usage(
+                float(input_tokens)
+                + float(cache_creation)
+                + float(cache_read) * CACHE_READ_TOKEN_RATE_MULTIPLIER
+            )
 
             # Small delay between requests to avoid overwhelming the VPN connection.
             time.sleep(INTER_REQUEST_DELAY_SECONDS)
@@ -233,6 +249,50 @@ class ClaudeClient:
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
+
+    def _estimate_input_tokens(self, message_text: str) -> float:
+        estimated_user_tokens = max(1, len(message_text) // 4)
+        if self._cached_prompt_tokens:
+            estimated_system_tokens = self._cached_prompt_tokens * CACHE_READ_TOKEN_RATE_MULTIPLIER
+        elif self._cache_warmed:
+            estimated_system_tokens = 0
+        else:
+            estimated_system_tokens = max(1, len(self.system_prompt) // 4)
+        return float(estimated_user_tokens + estimated_system_tokens)
+
+    def _record_input_usage(self, token_cost: float) -> None:
+        if token_cost <= 0:
+            return
+        now = time.monotonic()
+        self._evict_expired_usage(now)
+        self._input_usage_history.append((now, token_cost))
+
+    def _wait_for_input_capacity(self, estimated_token_cost: float) -> None:
+        token_limit = max(1, self.config.anthropic.input_tokens_per_minute)
+        requested_tokens = min(float(token_limit), max(0.0, estimated_token_cost))
+
+        while True:
+            now = time.monotonic()
+            self._evict_expired_usage(now)
+            used_tokens = sum(cost for _, cost in self._input_usage_history)
+            if not self._input_usage_history or used_tokens + requested_tokens <= token_limit:
+                return
+
+            oldest_timestamp, _ = self._input_usage_history[0]
+            wait_seconds = max(1.0, oldest_timestamp + RATE_WINDOW_SECONDS - now)
+            self.logger.info(
+                "Throttling Claude requests for %.0fs to stay under %s input tokens/minute.",
+                wait_seconds,
+                token_limit,
+            )
+            time.sleep(wait_seconds)
+
+    def _evict_expired_usage(self, now: float) -> None:
+        while self._input_usage_history:
+            timestamp, _ = self._input_usage_history[0]
+            if now - timestamp < RATE_WINDOW_SECONDS:
+                break
+            self._input_usage_history.popleft()
 
     def _extract_text(self, content_blocks: Iterable[Any]) -> str:
         parts: list[str] = []

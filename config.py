@@ -105,6 +105,7 @@ class AnthropicConfig:
     max_output_tokens: int
     temperature: float
     max_retries: int
+    input_tokens_per_minute: int
 
 
 @dataclass(frozen=True)
@@ -177,6 +178,7 @@ def load_config(*, require_database: bool = True) -> AppConfig:
         max_output_tokens=_coerce_int("ANTHROPIC_MAX_OUTPUT_TOKENS", 8192),
         temperature=float(_get_env("ANTHROPIC_TEMPERATURE", "0") or "0"),
         max_retries=_coerce_int("ANTHROPIC_MAX_RETRIES", 2),
+        input_tokens_per_minute=_coerce_int("ANTHROPIC_INPUT_TOKENS_PER_MINUTE", 30000),
     )
 
     runtime = RuntimeConfig(

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import argparse
 import logging
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Sequence
 
@@ -77,6 +77,10 @@ def normalize_profile_ids(raw_value: str | None) -> list[str] | None:
     return values or None
 
 
+def utc_timestamp() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
 def run_offline_pipeline(
     *,
     args: argparse.Namespace,
@@ -118,7 +122,7 @@ def run_offline_pipeline(
 
     summary = evaluate_quality(extractions, enriched_profiles, reference_data)
     summary_payload = {
-        "generated_at": datetime.utcnow().isoformat(timespec="seconds") + "Z",
+        "generated_at": utc_timestamp(),
         "source_table": f"offline_json:{path.name}",
         "offline_json": str(path),
         "write_db": False,
@@ -273,7 +277,7 @@ def main() -> None:
 
         summary = evaluate_quality(all_extractions, all_enriched_profiles, reference_data)
         summary_payload = {
-            "generated_at": datetime.utcnow().isoformat(timespec="seconds") + "Z",
+            "generated_at": utc_timestamp(),
             "source_table": source_table_label,
             "write_db": args.write_db and not args.dry_run,
             "target_table": args.target_table,
