@@ -1,0 +1,13 @@
+[
+  {
+    "profile_id": "demo-001",
+    "industry": "IT",
+    "education": "BSc Computer Science",
+    "it_skills": "Python, SQL, Linux",
+    "work_experience": "Senior Software Engineer at Acme AG\n2019-01 – Present\nBackend APIs and MariaDB operations.\n\nSoftware Developer bei Beta GmbH\n2015-06 – 2018-12\nFull-stack web development."
+  },
+  {
+    "profile_id": "demo-002",
+    "work_experience": "Projektleiter / Leiter Controlling\nJan 2022 – heute\nTreuhand XYZ, Zürich.\n\nAssistant Controller\n03.2018 – 12.2021\nABC Holding."
+  }
+]

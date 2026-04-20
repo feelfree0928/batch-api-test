@@ -1,0 +1,7 @@
+anthropic
+pymysql
+python-dotenv
+pandas
+tqdm
+python-dateutil
+phpserialize
